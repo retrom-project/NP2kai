@@ -8,8 +8,24 @@
 int retrom_paused = 1;
 int retrom_ready = 0;
 int retrom_frames = 0;
+int retrom_in_exec = 0;
+
+#if defined(__EMSCRIPTEN__)
+EM_JS(void, retrom_notify_idle, (void), {
+    var waiters = Module['_retromIdleWaiters'];
+    if (waiters && waiters.length) {
+        Module['_retromIdleWaiters'] = [];
+        for (var i = 0; i < waiters.length; i++) {
+            waiters[i]();
+        }
+    }
+});
+#else
+void retrom_notify_idle(void) {}
+#endif
 
 EMSCRIPTEN_KEEPALIVE int retrom_is_ready(void) { return retrom_ready; }
+EMSCRIPTEN_KEEPALIVE int retrom_is_idle(void) { return retrom_ready && !retrom_in_exec; }
 EMSCRIPTEN_KEEPALIVE int retrom_frame_count(void) { return retrom_frames; }
 EMSCRIPTEN_KEEPALIVE void retrom_pause(int paused) {
     retrom_paused = paused != 0;
@@ -21,7 +37,7 @@ EMSCRIPTEN_KEEPALIVE void retrom_key(int key, int pressed) {
     }
 }
 EMSCRIPTEN_KEEPALIVE int retrom_save(void) {
-    if (!retrom_ready || !retrom_paused) { return -1; }
+    if (!retrom_ready || !retrom_paused || retrom_in_exec) { return -1; }
     fflush(NULL);
     /* Upstream public entry only queues work; complete it while paused. */
     statsave_save("/emulator/np2kai/state.bin");
@@ -31,7 +47,7 @@ EMSCRIPTEN_KEEPALIVE int retrom_save(void) {
 EMSCRIPTEN_KEEPALIVE int retrom_restore(void) {
     char message[1024] = {0};
     int result;
-    if (!retrom_ready || !retrom_paused) { return -1; }
+    if (!retrom_ready || !retrom_paused || retrom_in_exec) { return -1; }
     result = statsave_check("/emulator/np2kai/state.bin", message, sizeof(message));
     if (result & ~STATFLAG_DISKCHG) {
         fprintf(stderr, "NP2kai state check failed (%d): %s\n", result, message);

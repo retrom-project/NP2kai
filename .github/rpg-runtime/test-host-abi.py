@@ -30,10 +30,12 @@ void taskmng_exit(void) {}
 void soundmng_stop(void) {}
 void soundmng_play(void) {}
 int main(void) {
- assert(retrom_save()==-1 && retrom_restore()==-1);
- retrom_ready=1; retrom_pause(0); assert(retrom_save()==-1);
- retrom_pause(1);
- assert(retrom_save()==0 && saved==1 && g_u8ControlState==0);
+ assert(retrom_save()==-1 && retrom_restore()==-1 && retrom_is_idle()==0);
+ retrom_ready=1; retrom_pause(0); assert(retrom_save()==-1 && retrom_is_idle()==1);
+ retrom_in_exec=1; retrom_pause(1);
+ assert(retrom_is_idle()==0 && retrom_save()==-1 && retrom_restore()==-1);
+ retrom_in_exec=0;
+ assert(retrom_is_idle()==1 && retrom_save()==0 && saved==1 && g_u8ControlState==0);
  assert(retrom_restore()==0 && loaded==1 && g_u8ControlState==0);
  result=-1; assert(retrom_save()==-1 && retrom_restore()==-1);
  checked=4; assert(retrom_restore()==-1 && loaded==2);

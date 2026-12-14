@@ -11,4 +11,12 @@ docker run --rm --entrypoint bash --user "$(id -u):$(id -g)" --env HOME=/tmp --e
 python3 "$root/.github/rpg-runtime/prepare-font.py"
 cp "$root/.retrom-build/font.bmp" "$root/.retrom-build/LICENSE" "$root/sdl/em/np2kai-register.mjs" "$output/"
 cp "$root/.retrom-build/web/np2kai.mjs" "$root/.retrom-build/web/np2kai.wasm" "$output/"
+python3 - "$output/np2kai.mjs" <<'PY'
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text(encoding='utf-8')
+for token in ('__asyncjs__retrom_hdd_await_read', '__asyncjs__retrom_hdd_await_write', 'retromWhenIdle', '_retrom_is_idle', 'Module["HEAPU8"]'):
+    if token not in text:
+        raise SystemExit(f'NP2KAI_RANGE_HOOK_MISSING:{token}')
+PY
 python3 "$root/.github/rpg-runtime/candidate_descriptor.py" finalize "$output" --core-id np2kai
