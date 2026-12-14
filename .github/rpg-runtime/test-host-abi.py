@@ -39,6 +39,9 @@ int main(void) {
  assert(retrom_restore()==0 && loaded==1 && g_u8ControlState==0);
  result=-1; assert(retrom_save()==-1 && retrom_restore()==-1);
  checked=4; assert(retrom_restore()==-1 && loaded==2);
+ retrom_in_exec=1; retrom_stop();
+ assert(retrom_ready==0 && retrom_is_idle()==0 && retrom_save()==-1 && retrom_restore()==-1);
+ retrom_in_exec=0; assert(retrom_is_idle()==1);
  return 0;
 }
 ''')

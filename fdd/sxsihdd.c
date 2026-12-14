@@ -161,8 +161,8 @@ EM_JS(int, retrom_hdd_try_read, (double offset, uint8_t *buf, uint32_t size), {
 			Module['_retromHddPending'] = res;
 			return 1;
 		}
-		if (!(res instanceof Uint8Array) || res.byteLength !== size) return -1;
-		HEAPU8.set(res, buf);
+		if (!ArrayBuffer.isView(res) || res.BYTES_PER_ELEMENT !== 1 || res.byteLength !== size) return -1;
+		HEAPU8.set(new Uint8Array(res.buffer, res.byteOffset, res.byteLength), buf);
 		return 0;
 	} catch (e) {
 		return -1;
@@ -175,8 +175,8 @@ EM_ASYNC_JS(int, retrom_hdd_await_read, (uint8_t *buf, uint32_t size), {
 	if (!pending) return -1;
 	try {
 		var res = await pending;
-		if (!(res instanceof Uint8Array) || res.byteLength !== size) return -1;
-		HEAPU8.set(res, buf);
+		if (!ArrayBuffer.isView(res) || res.BYTES_PER_ELEMENT !== 1 || res.byteLength !== size) return -1;
+		HEAPU8.set(new Uint8Array(res.buffer, res.byteOffset, res.byteLength), buf);
 		return 0;
 	} catch (e) {
 		return -1;
