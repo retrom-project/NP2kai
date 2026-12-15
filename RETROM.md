@@ -28,11 +28,17 @@ inputs and products under ignored `.retrom-build/`.
 ## Host ABI: np2kai-host-v1
 
 The registration module installs `__RETROM_NP2KAI_FACTORY_V1__` in the game's same-origin frame.
-The factory exposes FS/callMain plus `_retrom_is_ready`, `_retrom_frame_count`, `_retrom_pause`,
-`_retrom_key`, `_retrom_save`, `_retrom_restore` and `_retrom_stop`.
-The host installs a configuration, a single HDI/D88 and font under `/emulator/np2kai` before
-calling main. Execution initially yields while paused. Save/restore is allowed only when ready
-and paused, completes the upstream queued operation synchronously, and uses `/emulator/np2kai/state.bin`. The host must restore the disk content before
+The factory exposes FS/callMain/HEAPU8 plus `_retrom_is_ready`, `_retrom_is_idle`,
+`_retrom_frame_count`, `_retrom_pause`, `_retrom_key`, `_retrom_save`, `_retrom_restore`,
+`_retrom_stop` and `retromWhenIdle`.
+The host installs a configuration, a single HDI/D88 (or an HDI header stub paired with
+`Module.retromHddRange = {path, sizeBytes, read, write}` for on-demand range + CoW sector I/O)
+and font under `/emulator/np2kai` before calling main. When `retromHddRange` is attached,
+`hdd_read`/`hdd_write`/`hdd_format` use a zero-overhead synchronous fast path on cache/overlay
+hits and suspend via `EM_ASYNC_JS` only on misses; `retromWhenIdle()` waits until `pccore_exec`
+returns to the `emscripten_sleep(0)` frame boundary before synchronous save/restore.
+Execution initially yields while paused. Save/restore is allowed only when ready, paused and
+idle (`!retrom_in_exec`), completes the upstream queued operation synchronously, and uses `/emulator/np2kai/state.bin`. The host must restore the disk content before
 loading that state. NP2 disk-change warnings are accepted for the fresh in-memory disk; other
 state validation errors are fatal. The software SDL framebuffer remains readable while paused. Pause also stops audio; stop requests ordinary main cleanup.
 

@@ -810,12 +810,14 @@ havemmx(void)
 }
 
 #if defined(RETROM_WEB)
-extern int retrom_paused, retrom_ready, retrom_frames;
+extern int retrom_paused, retrom_ready, retrom_frames, retrom_in_exec;
+extern void retrom_notify_idle(void);
 #endif
 static void np2exec()
 {
 #if defined(RETROM_WEB)
 	retrom_ready = 1;
+	retrom_in_exec = 0;
 #endif
 	while(taskmng_isavail()) {
 #if !defined(__LIBRETRO__)
@@ -829,10 +831,15 @@ static void np2exec()
 
 		taskmng_rol();
 #if defined(EMSCRIPTEN) && !defined(__LIBRETRO__)
+#if defined(RETROM_WEB)
+		retrom_in_exec = 0;
+		retrom_notify_idle();
+#endif
 //		emscripten_sleep_with_yield(0);
 		emscripten_sleep(0);
 #if defined(RETROM_WEB)
 		if (retrom_paused) { continue; }
+		retrom_in_exec = 1;
 #endif
 #endif
 		if (np2oscfg.NOWAIT) {
@@ -901,5 +908,9 @@ static void np2exec()
 				waitcnt = framecnt;
 			}
 		}
-	}	
+	}
+#if defined(RETROM_WEB) && defined(EMSCRIPTEN)
+	retrom_in_exec = 0;
+	retrom_notify_idle();
+#endif
 }

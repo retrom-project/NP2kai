@@ -140,6 +140,170 @@ static void hdd_close(SXSIDEV sxsi) {
 	file_close((FILEH)sxsi->hdl);
 }
 
+#if defined(RETROM_WEB) && defined(__EMSCRIPTEN__)
+EM_JS(int, retrom_hdd_is_range, (const char *fname), {
+	var h = Module['retromHddRange'];
+	return (h && typeof h.path === 'string' && h.path === UTF8ToString(fname) &&
+		typeof h.read === 'function' && typeof h.write === 'function') ? 1 : 0;
+});
+
+EM_JS(double, retrom_hdd_range_size, (void), {
+	var h = Module['retromHddRange'];
+	return (h && Number.isFinite(h.sizeBytes) && h.sizeBytes >= 0) ? h.sizeBytes : 0;
+});
+
+EM_JS(int, retrom_hdd_try_read, (double offset, uint8_t *buf, uint32_t size), {
+	var h = Module['retromHddRange'];
+	if (!h) return -1;
+	try {
+		var res = h.read(offset, size);
+		if (res && typeof res.then === 'function') {
+			Module['_retromHddPending'] = res;
+			return 1;
+		}
+		if (!ArrayBuffer.isView(res) || res.BYTES_PER_ELEMENT !== 1 || res.byteLength !== size) return -1;
+		HEAPU8.set(new Uint8Array(res.buffer, res.byteOffset, res.byteLength), buf);
+		return 0;
+	} catch (e) {
+		return -1;
+	}
+});
+
+EM_ASYNC_JS(int, retrom_hdd_await_read, (uint8_t *buf, uint32_t size), {
+	var pending = Module['_retromHddPending'];
+	Module['_retromHddPending'] = null;
+	if (!pending) return -1;
+	try {
+		var res = await pending;
+		if (!ArrayBuffer.isView(res) || res.BYTES_PER_ELEMENT !== 1 || res.byteLength !== size) return -1;
+		HEAPU8.set(new Uint8Array(res.buffer, res.byteOffset, res.byteLength), buf);
+		return 0;
+	} catch (e) {
+		return -1;
+	}
+});
+
+EM_JS(int, retrom_hdd_try_write, (double offset, const uint8_t *buf, uint32_t size), {
+	var h = Module['retromHddRange'];
+	if (!h) return -1;
+	try {
+		var payload = HEAPU8.slice(buf, buf + size);
+		var res = h.write(offset, payload);
+		if (res && typeof res.then === 'function') {
+			Module['_retromHddPending'] = res;
+			return 1;
+		}
+		return 0;
+	} catch (e) {
+		return -1;
+	}
+});
+
+EM_ASYNC_JS(int, retrom_hdd_await_write, (void), {
+	var pending = Module['_retromHddPending'];
+	Module['_retromHddPending'] = null;
+	if (!pending) return -1;
+	try {
+		await pending;
+		return 0;
+	} catch (e) {
+		return -1;
+	}
+});
+
+static BRESULT retrom_hdd_reopen(SXSIDEV sxsi) {
+
+	return retrom_hdd_is_range(sxsi->fname) ? SUCCESS : FAILURE;
+}
+
+static REG8 retrom_hdd_read(SXSIDEV sxsi, FILEPOS pos, UINT8 *buf, UINT size) {
+
+	FILEPOS offset;
+	int rc;
+
+	if (sxsi_prepare(sxsi) != SUCCESS) {
+		return(0x60);
+	}
+	if ((pos < 0) || (pos >= sxsi->totals)) {
+		return(0x40);
+	}
+	offset = pos * sxsi->size + sxsi->headersize;
+	CPU_REMCLOCK -= size;
+	if (size == 0) {
+		return(0x00);
+	}
+	rc = retrom_hdd_try_read((double)offset, buf, (uint32_t)size);
+	if (rc == 1) {
+		rc = retrom_hdd_await_read(buf, (uint32_t)size);
+	}
+	return (rc == 0) ? 0x00 : 0xd0;
+}
+
+static REG8 retrom_hdd_write(SXSIDEV sxsi, FILEPOS pos, const UINT8 *buf, UINT size) {
+
+	FILEPOS offset;
+	int rc;
+
+	if (sxsi_prepare(sxsi) != SUCCESS) {
+		return(0x60);
+	}
+	if ((pos < 0) || (pos >= sxsi->totals)) {
+		return(0x40);
+	}
+	offset = pos * sxsi->size + sxsi->headersize;
+	CPU_REMCLOCK -= size;
+	if (size == 0) {
+		return(0x00);
+	}
+	rc = retrom_hdd_try_write((double)offset, buf, (uint32_t)size);
+	if (rc == 1) {
+		rc = retrom_hdd_await_write();
+	}
+	return (rc == 0) ? 0x00 : 0x70;
+}
+
+static REG8 retrom_hdd_format(SXSIDEV sxsi, FILEPOS pos) {
+
+	FILEPOS offset;
+	UINT16 i;
+	UINT8 work[1024];
+	UINT rem;
+	UINT wsize;
+	int rc;
+
+	if (sxsi_prepare(sxsi) != SUCCESS) {
+		return(0x60);
+	}
+	if ((pos < 0) || (pos >= sxsi->totals)) {
+		return(0x40);
+	}
+	offset = pos * sxsi->size + sxsi->headersize;
+	FillMemory(work, sizeof(work), 0xe5);
+	for (i = 0; i < sxsi->sectors; i++) {
+		rem = sxsi->size;
+		while (rem) {
+			wsize = MIN(rem, sizeof(work));
+			CPU_REMCLOCK -= wsize;
+			rc = retrom_hdd_try_write((double)offset, work, (uint32_t)wsize);
+			if (rc == 1) {
+				rc = retrom_hdd_await_write();
+			}
+			if (rc != 0) {
+				return(0x70);
+			}
+			offset += wsize;
+			rem -= wsize;
+		}
+	}
+	return(0x00);
+}
+
+static void retrom_hdd_close(SXSIDEV sxsi) {
+
+	(void)sxsi;
+}
+#endif
+
 
 // ----
 
@@ -232,7 +396,11 @@ const OEMCHAR	*ext;
 	}
 	else if ((iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_hdn))) {
 		// RaSCSI flat disk image for NEC PC-9801-55
+#if defined(RETROM_WEB) && defined(__EMSCRIPTEN__)
+		FILELEN fsize = retrom_hdd_is_range(fname) ? (FILELEN)retrom_hdd_range_size() : file_getsize(fh);
+#else
 		FILELEN fsize = file_getsize(fh);
+#endif
 		headersize = 0;
 		size = 512;
 		surfaces = 8;
@@ -247,7 +415,11 @@ const OEMCHAR	*ext;
 	}
 	else if ((iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_hds))) {
 		// RaSCSI flat disk image
+#if defined(RETROM_WEB) && defined(__EMSCRIPTEN__)
+		FILELEN fsize = retrom_hdd_is_range(fname) ? (FILELEN)retrom_hdd_range_size() : file_getsize(fh);
+#else
 		FILELEN fsize = file_getsize(fh);
+#endif
 		headersize = 0;
 		size = 512;
 		surfaces = 8;
@@ -295,13 +467,26 @@ const OEMCHAR	*ext;
 			goto sxsiope_err2;
 		}
 	}
-	sxsi->reopen = hdd_reopen;
-	sxsi->read = hdd_read;
-	sxsi->write = hdd_write;
-	sxsi->format = hdd_format;
-	sxsi->close = hdd_close;
-
-	sxsi->hdl = (INTPTR)fh;
+#if defined(RETROM_WEB) && defined(__EMSCRIPTEN__)
+	if (retrom_hdd_is_range(fname)) {
+		file_close(fh);
+		sxsi->reopen = retrom_hdd_reopen;
+		sxsi->read = retrom_hdd_read;
+		sxsi->write = retrom_hdd_write;
+		sxsi->format = retrom_hdd_format;
+		sxsi->close = retrom_hdd_close;
+		sxsi->hdl = 0;
+	}
+	else
+#endif
+	{
+		sxsi->reopen = hdd_reopen;
+		sxsi->read = hdd_read;
+		sxsi->write = hdd_write;
+		sxsi->format = hdd_format;
+		sxsi->close = hdd_close;
+		sxsi->hdl = (INTPTR)fh;
+	}
 	sxsi->totals = totals;
 	sxsi->cylinders = (UINT16)cylinders;
 	sxsi->size = (UINT16)size;
